@@ -23,8 +23,26 @@ export default function App() {
       setRecording(true);
       setStatus("Ouvindo o ambiente (6 segundos)...");
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      // Desativa filtros de voz para o celular não abafar a música
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+
+      // Usa o formato de áudio suportado pelo navegador (Android/iOS/Desktop)
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : "";
+
+      const mediaRecorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
       const chunks: BlobPart[] = [];
 
       mediaRecorder.ondataavailable = (e) => {
@@ -38,9 +56,12 @@ export default function App() {
         setStatus("Identificando música e buscando tradução...");
 
         try {
-          const audioBlob = new Blob(chunks, { type: "audio/webm" });
+          const finalType = mediaRecorder.mimeType || "audio/webm";
+          const extension = finalType.includes("mp4") ? "mp4" : "webm";
+          const audioBlob = new Blob(chunks, { type: finalType });
+
           const formData = new FormData();
-          formData.append("audio", audioBlob, "sample.webm");
+          formData.append("audio", audioBlob, `sample.${extension}`);
 
           const response = await fetch("/identify", {
             method: "POST",
