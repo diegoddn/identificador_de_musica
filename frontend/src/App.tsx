@@ -3,6 +3,7 @@ import { useState } from "react";
 interface SongResult {
   found: boolean;
   title?: string;
+  translatedTitle?: string | null;
   artist?: string;
   album?: string;
   cover?: string | null;
@@ -126,12 +127,21 @@ export default function App() {
                 </div>
               )}
 
-              {result.translation && (
-                <div className="lyrics-box">
-                  <h3>Tradução (IA)</h3>
-                  <pre>{result.translation}</pre>
-                </div>
-              )}
+              <div className="lyrics-box">
+                <h3>Tradução (IA)</h3>
+                {(result.translatedTitle || result.artist) && (
+                  <div className="translated-header">
+                    <p className="translated-title">
+                      {result.translatedTitle || result.title}
+                    </p>
+                    <p className="translated-artist">{result.artist}</p>
+                  </div>
+                )}
+                <pre>
+                  {result.translation ||
+                    "Não foi possível gerar a tradução agora. A API de IA pode estar temporariamente indisponível."}
+                </pre>
+              </div>
             </div>
           )}
 

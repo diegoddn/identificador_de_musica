@@ -19,7 +19,7 @@ const __dirname = path.dirname(__filename);
 app.use(cors());
 app.use(express.json());
 
-// Rota de identificação + letra + tradução
+// Rota de identificação + letra + tradução com título traduzido
 app.post("/identify", upload.single("audio"), async (req, res) => {
   try {
     if (!req.file) {
@@ -46,6 +46,7 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
 
     let lyrics = null;
     let translation = null;
+    let translatedTitle = null;
 
     // 1. Busca a letra original (Lyrics.ovh - gratuita e sem chave)
     try {
@@ -57,13 +58,19 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
       console.log("Letra não encontrada na Lyrics.ovh:", err.message);
     }
 
-    // 2. Se encontrou a letra e existir GEMINI_API_KEY no .env, traduz com a IA
+    // 2. Se encontrou a letra e existir GEMINI_API_KEY no .env, traduz título e letra
     if (lyrics && process.env.GEMINI_API_KEY) {
-      const prompt = `Você é um tradutor musical. Identifique o idioma da letra abaixo:
-- Se NÃO estiver em português, traduza-a para o português do Brasil de forma natural, mantendo exatamente a mesma quebra de linhas e estrofes.
-- Se JÁ estiver em português, responda apenas: "Esta música já está em português."
-Retorne somente o texto final, sem introduções ou comentários extras:
+      const prompt = `Você é um tradutor musical. Receba o título e a letra abaixo:
+Título: ${match.title}
+Artista: ${match.artist}
 
+Retorne APENAS um JSON válido (sem blocos de markdown \`\`\`json) com exatamente estas duas chaves:
+{
+  "translatedTitle": "título da música traduzido para o português do Brasil (se já estiver em português, repita o título original)",
+  "translatedLyrics": "tradução da letra para o português do Brasil de forma natural, mantendo exatamente as mesmas quebras de linha e estrofes. Se já estiver em português, responda apenas: Esta música já está em português."
+}
+
+Letra:
 ${lyrics}`;
 
       // Tenta o modelo principal; se der erro (ex: 503 alta demanda), tenta o reserva
@@ -75,13 +82,17 @@ ${lyrics}`;
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
             {
               contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: "application/json" },
             }
           );
 
-          translation =
+          const rawText =
             geminiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
 
-          if (translation) {
+          if (rawText) {
+            const parsed = JSON.parse(rawText);
+            translatedTitle = parsed.translatedTitle || match.title;
+            translation = parsed.translatedLyrics || null;
             console.log(`Tradução concluída com sucesso usando ${model}`);
             break;
           }
@@ -97,6 +108,7 @@ ${lyrics}`;
     return res.json({
       found: true,
       title: match.title,
+      translatedTitle,
       artist: match.artist,
       album: match.album,
       releaseDate: match.release_date,
