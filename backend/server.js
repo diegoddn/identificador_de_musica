@@ -120,7 +120,32 @@ ${lyrics}`;
         }
       } catch (err) {
         console.log(
-          `Erro ao traduzir com ${model}:`, err.response?.data?.error?.message \vert{}\vert{} err.message ); } } }  return res.json({ lyrics, translatedTitle, translation, }); });  // Serve os arquivos estáticos do front-end (gerados pelo Vite) const frontendDist = path.join(__dirname, "../frontend/dist"); app.use(express.static(frontendDist));  // Qualquer outra rota devolve o index.html do React app.get("*", (req, res) => { res.sendFile(path.join(frontendDist, "index.html")); });  const PORT = process.env.PORT \vert{}\vert{} 3333; app.listen(PORT, () => { const url = `http://localhost:${PORT}`;
-  console.log(`Servidor rodando em ${url}`);  // Abre o navegador automaticamente apenas localmente if (!process.env.RENDER) { exec(`start ${url}`);
+          `Erro ao traduzir com ${model}:`,
+          err.response?.data?.error?.message || err.message
+        );
+      }
+    }
+  }
+
+  return res.json({ lyrics, translatedTitle, translation });
+});
+
+// Serve os arquivos estáticos do front-end (gerados pelo Vite)
+const frontendDist = path.join(__dirname, "../frontend/dist");
+app.use(express.static(frontendDist));
+
+// Qualquer outra rota devolve o index.html do React
+app.get("*", (req, res) => {
+  res.sendFile(path.join(frontendDist, "index.html"));
+});
+
+const PORT = process.env.PORT || 3333;
+app.listen(PORT, () => {
+  const url = `http://localhost:${PORT}`;
+  console.log(`Servidor rodando em ${url}`);
+
+  // Abre o navegador automaticamente apenas localmente
+  if (!process.env.RENDER) {
+    exec(`start ${url}`);
   }
 });
