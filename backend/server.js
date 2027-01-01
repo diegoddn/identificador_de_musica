@@ -256,4 +256,5 @@ const PORT = process.env.PORT || 3333;
 app.listen(PORT, async () => {
   await initDB();
   const url = `http://localhost:${PORT}`;
-  console
+  console.log(`Servidor rodando em ${url}`);
+});
