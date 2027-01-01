@@ -94,7 +94,7 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
   }
 });
 
-// 2. Rota de letra e tradução (aceita letra manual ou busca na Lyrics.ovh) com cache no PostgreSQL
+// 2. Rota de letra e tradução (Banco -> Lyrics.ovh -> LRCLIB -> Gemini -> Salva no Banco)
 app.post("/lyrics-and-translate", async (req, res) => {
   const { artist, title, cover, spotifyUrl, manualLyrics } = req.body;
 
@@ -114,7 +114,7 @@ app.post("/lyrics-and-translate", async (req, res) => {
       );
 
       if (cached.rows.length > 0) {
-        console.log(`Letra carregada do banco: ${artist} -${title}`);
+        console.log(`Letra carregada do banco: ${artist} - ${title}`);
         return res.json({
           lyrics: cached.rows[0].lyrics,
           translatedTitle: cached.rows[0].translated_title,
@@ -127,19 +127,40 @@ app.post("/lyrics-and-translate", async (req, res) => {
     }
   }
 
-  // B. Se veio letra manual, usa ela; senão busca na Lyrics.ovh
+  // B. Se veio letra manual, usa ela; senão busca na Lyrics.ovh e depois na LRCLIB
   let lyrics = manualLyrics?.trim() || null;
   let translation = null;
   let translatedTitle = null;
 
+  // B.1: Tentativa na Lyrics.ovh
   if (!lyrics) {
     try {
       const lyricsRes = await axios.get(
         `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
       );
       lyrics = lyricsRes.data?.lyrics || null;
+      if (lyrics) console.log(`Letra encontrada na Lyrics.ovh: ${artist} - ${title}`);
     } catch (err) {
       console.log("Letra não encontrada na Lyrics.ovh:", err.message);
+    }
+  }
+
+  // B.2: Plano B na LRCLIB (gratuita e sem chave)
+  if (!lyrics) {
+    try {
+      const lrcRes = await axios.get("https://lrclib.net/api/get", {
+        params: {
+          artist_name: artist,
+          track_name: title,
+        },
+        headers: {
+          "User-Agent": "IdentificadorDeMusica/1.0",
+        },
+      });
+      lyrics = lrcRes.data?.plainLyrics || null;
+      if (lyrics) console.log(`Letra encontrada na LRCLIB: ${artist} - ${title}`);
+    } catch (err) {
+      console.log("Letra não encontrada na LRCLIB:", err.message);
     }
   }
 
@@ -257,4 +278,8 @@ app.listen(PORT, async () => {
   await initDB();
   const url = `http://localhost:${PORT}`;
   console.log(`Servidor rodando em ${url}`);
+
+  if (!process.env.RENDER) {
+    exec(`start ${url}`);
+  }
 });
