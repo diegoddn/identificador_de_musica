@@ -293,8 +293,14 @@ export default function App() {
   const isCurrentSaved = Boolean(currentKey && savedSongs[currentKey]);
   const savedList = Object.entries(savedSongs);
 
+  // Só libera a barra de rolagem quando há letra, tradução, caixa manual ou lista de salvas
+  const hasScrollContent = Boolean(
+    showSaved ||
+      (result?.found && (result.lyrics || result.translation || showManualInput))
+  );
+
   return (
-    <main className="container">
+    <main className={`container ${hasScrollContent ? "scrollable" : ""}`}>
       <header>
         <h1>Identificador de Música</h1>
         <p className="subtitle">Ouça o som ambiente e veja a letra e tradução</p>
