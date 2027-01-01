@@ -17,11 +17,18 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [autoMode, setAutoMode] = useState(false);
+  const [autoTranslate, setAutoTranslate] = useState(true);
   const [status, setStatus] = useState("Toque no botão e aproxime do som");
   const [result, setResult] = useState<SongResult | null>(null);
 
   const currentSongKey = useRef<string>("");
   const intervalRef = useRef<number | null>(null);
+  const autoTranslateRef = useRef<boolean>(autoTranslate);
+
+  // Mantém o valor atualizado dentro do setInterval do Modo Contínuo
+  useEffect(() => {
+    autoTranslateRef.current = autoTranslate;
+  }, [autoTranslate]);
 
   const fetchLyricsAndTranslation = async (artist: string, title: string) => {
     setLoadingLyrics(true);
@@ -58,7 +65,9 @@ export default function App() {
         setLoadingLyrics(false);
       }
       setRecording(true);
-      setStatus(isAuto ? "Monitorando próxima música..." : "Ouvindo o ambiente (4 segundos)...");
+      setStatus(
+        isAuto ? "Monitorando próxima música..." : "Ouvindo o ambiente (4 segundos)..."
+      );
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -108,13 +117,17 @@ export default function App() {
           if (data.found && data.title && data.artist) {
             const newSongKey = `${data.artist}-${data.title}`.toLowerCase();
 
-            // Só atualiza e traduz se for uma música diferente da atual
+            // Só atualiza se for uma música diferente da atual
             if (!isAuto || newSongKey !== currentSongKey.current) {
               currentSongKey.current = newSongKey;
               setResult(data);
               setStatus("Música encontrada!");
               setLoading(false);
-              fetchLyricsAndTranslation(data.artist, data.title);
+
+              // Só busca letra e tradução se o botão estiver ligado
+              if (autoTranslateRef.current) {
+                fetchLyricsAndTranslation(data.artist, data.title);
+              }
             } else {
               setStatus(`Tocando agora: ${data.title}`);
               setLoading(false);
@@ -177,18 +190,31 @@ export default function App() {
         <span>{recording ? "Ouvindo..." : loading ? "Buscando..." : "Identificar"}</span>
       </button>
 
-      <button
-        className="btn-link"
-        style={{
-          maxWidth: "240px",
-          backgroundColor: autoMode ? "#ef4444" : "#334155",
-          border: "none",
-          cursor: "pointer",
-        }}
-        onClick={() => setAutoMode((prev) => !prev)}
-      >
-        {autoMode ? "Parar Modo Contínuo" : "Ativar Modo Contínuo"}
-      </button>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", width: "100%", maxWidth: "260px" }}>
+        <button
+          className="btn-link"
+          style={{
+            backgroundColor: autoMode ? "#ef4444" : "#334155",
+            border: "none",
+            cursor: "pointer",
+          }}
+          onClick={() => setAutoMode((prev) => !prev)}
+        >
+          {autoMode ? "Parar Modo Contínuo" : "Ativar Modo Contínuo"}
+        </button>
+
+        <button
+          className="btn-link"
+          style={{
+            backgroundColor: autoTranslate ? "#10b981" : "#475569",
+            border: "none",
+            cursor: "pointer",
+          }}
+          onClick={() => setAutoTranslate((prev) => !prev)}
+        >
+          {autoTranslate ? "Tradução: Ligada" : "Tradução: Desligada"}
+        </button>
+      </div>
 
       <p className="status">{status}</p>
 
