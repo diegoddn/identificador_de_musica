@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 
 interface SongResult {
   found: boolean;
+  id?: number;
   title?: string;
   translatedTitle?: string | null;
   artist?: string;
@@ -25,6 +26,8 @@ export default function App() {
   const [autoMode, setAutoMode] = useState(false);
   const [autoTranslate, setAutoTranslate] = useState(true);
   const [showSaved, setShowSaved] = useState(false);
+  const [showManualInput, setShowManualInput] = useState(false);
+  const [manualLyrics, setManualLyrics] = useState("");
   const [status, setStatus] = useState("Toque no botão e aproxime do som");
   const [result, setResult] = useState<SongResult | null>(null);
   const [savedSongs, setSavedSongs] = useState<Record<string, SongResult>>(() => {
@@ -44,7 +47,6 @@ export default function App() {
     autoTranslateRef.current = autoTranslate;
   }, [autoTranslate]);
 
-  // Persiste no celular sempre que savedSongs mudar
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(savedSongs));
@@ -75,7 +77,6 @@ export default function App() {
     const title = song.title || "";
     const key = getSongKey(artist, title);
 
-    // 1. Se já estiver salva no celular com tradução, carrega na hora!
     const cached = savedSongs[key];
     if (cached && (cached.lyrics || cached.translation)) {
       setResult((prev) =>
@@ -88,17 +89,21 @@ export default function App() {
             }
           : prev
       );
-      setStatus("Letra carregada da memória do celular!");
+      setStatus("Letra carregada do cache!");
       return;
     }
 
-    // 2. Caso contrário, busca no back-end
     setLoadingLyrics(true);
     try {
       const response = await fetch("/lyrics-and-translate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ artist, title }),
+        body: JSON.stringify({
+          artist,
+          title,
+          cover: song.cover,
+          spotifyUrl: song.spotifyUrl,
+        }),
       });
 
       const data = await response.json();
@@ -113,9 +118,11 @@ export default function App() {
 
       setResult(updated);
 
-      // Já salva automaticamente se conseguiu a tradução para não traduzir de novo
       if (data.translation) {
         saveSong(updated);
+      }
+      if (data.fromDatabase) {
+        setStatus("Letra carregada do banco de dados!");
       }
     } catch {
       console.error("Erro ao buscar letra e tradução.");
@@ -124,9 +131,53 @@ export default function App() {
     }
   };
 
+  const translateManualLyrics = async () => {
+    if (!result?.artist || !result?.title || !manualLyrics.trim()) return;
+    setLoadingLyrics(true);
+    try {
+      const response = await fetch("/lyrics-and-translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          artist: result.artist,
+          title: result.title,
+          cover: result.cover,
+          spotifyUrl: result.spotifyUrl,
+          manualLyrics: manualLyrics.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      const updated: SongResult = {
+        ...result,
+        lyrics: data.lyrics ?? manualLyrics.trim(),
+        translatedTitle: data.translatedTitle ?? null,
+        translation: data.translation ?? null,
+      };
+
+      setResult(updated);
+      setShowManualInput(false);
+      setManualLyrics("");
+
+      if (data.translation) {
+        saveSong(updated);
+        setStatus("Letra traduzida e salva no banco!");
+      } else {
+        setStatus("Não foi possível traduzir agora. Tente novamente.");
+      }
+    } catch {
+      setStatus("Erro ao traduzir letra manual.");
+    } finally {
+      setLoadingLyrics(false);
+    }
+  };
+
   const identifyMusic = async (isAuto = false) => {
     try {
       setShowSaved(false);
+      setShowManualInput(false);
+      setManualLyrics("");
       if (!isAuto) {
         setResult(null);
         setLoadingLyrics(false);
@@ -406,6 +457,53 @@ export default function App() {
           )}
 
           <div className="actions">
+            <button
+              className="btn-link"
+              style={{
+                backgroundColor: showManualInput ? "#475569" : "#f59e0b",
+                border: "none",
+                cursor: "pointer",
+              }}
+              onClick={() => setShowManualInput((prev) => !prev)}
+            >
+              {showManualInput ? "Cancelar letra manual" : "Colar letra manualmente"}
+            </button>
+
+            {showManualInput && (
+              <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                <textarea
+                  value={manualLyrics}
+                  onChange={(e) => setManualLyrics(e.target.value)}
+                  placeholder="Cole a letra original da música aqui..."
+                  rows={8}
+                  style={{
+                    width: "100%",
+                    padding: "0.75rem",
+                    borderRadius: "0.6rem",
+                    border: "1px solid rgba(148, 163, 184, 0.3)",
+                    background: "rgba(15, 23, 42, 0.9)",
+                    color: "#f8fafc",
+                    fontSize: "0.95rem",
+                    fontFamily: "inherit",
+                    resize: "vertical",
+                  }}
+                />
+                <button
+                  className="btn-link"
+                  style={{
+                    backgroundColor: "#10b981",
+                    border: "none",
+                    cursor: "pointer",
+                    opacity: !manualLyrics.trim() || loadingLyrics ? 0.6 : 1,
+                  }}
+                  disabled={!manualLyrics.trim() || loadingLyrics}
+                  onClick={translateManualLyrics}
+                >
+                  {loadingLyrics ? "Traduzindo..." : "Traduzir e salvar"}
+                </button>
+              </div>
+            )}
+
             {(result.lyrics || result.translation) && (
               <button
                 className="btn-link"

@@ -94,16 +94,16 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
   }
 });
 
-// 2. Rota de letra e tradução com cache no PostgreSQL
+// 2. Rota de letra e tradução (aceita letra manual ou busca na Lyrics.ovh) com cache no PostgreSQL
 app.post("/lyrics-and-translate", async (req, res) => {
-  const { artist, title, cover, spotifyUrl } = req.body;
+  const { artist, title, cover, spotifyUrl, manualLyrics } = req.body;
 
   if (!artist || !title) {
     return res.status(400).json({ error: "Artista e título são obrigatórios." });
   }
 
-  // A. Primeiro consulta o banco de dados
-  if (process.env.DATABASE_URL) {
+  // A. Só consulta o banco se NÃO for uma letra colada manualmente
+  if (!manualLyrics && process.env.DATABASE_URL) {
     try {
       const cached = await pool.query(
         `SELECT lyrics, translated_title, translation
@@ -114,7 +114,7 @@ app.post("/lyrics-and-translate", async (req, res) => {
       );
 
       if (cached.rows.length > 0) {
-        console.log(`Letra carregada do banco: ${artist} - ${title}`);
+        console.log(`Letra carregada do banco: ${artist} -${title}`);
         return res.json({
           lyrics: cached.rows[0].lyrics,
           translatedTitle: cached.rows[0].translated_title,
@@ -127,18 +127,20 @@ app.post("/lyrics-and-translate", async (req, res) => {
     }
   }
 
-  let lyrics = null;
+  // B. Se veio letra manual, usa ela; senão busca na Lyrics.ovh
+  let lyrics = manualLyrics?.trim() || null;
   let translation = null;
   let translatedTitle = null;
 
-  // B. Se não está no banco, busca na Lyrics.ovh
-  try {
-    const lyricsRes = await axios.get(
-      `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
-    );
-    lyrics = lyricsRes.data?.lyrics || null;
-  } catch (err) {
-    console.log("Letra não encontrada na Lyrics.ovh:", err.message);
+  if (!lyrics) {
+    try {
+      const lyricsRes = await axios.get(
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
+      );
+      lyrics = lyricsRes.data?.lyrics || null;
+    } catch (err) {
+      console.log("Letra não encontrada na Lyrics.ovh:", err.message);
+    }
   }
 
   // C. Se encontrou a letra e tem GEMINI_API_KEY, traduz com a IA
@@ -187,7 +189,7 @@ ${lyrics}`;
     }
   }
 
-  // D. Salva no banco para nunca mais precisar traduzir essa música
+  // D. Salva (ou atualiza) no banco para nunca mais precisar traduzir essa música
   if (process.env.DATABASE_URL && (lyrics || translation)) {
     try {
       await pool.query(
@@ -254,9 +256,4 @@ const PORT = process.env.PORT || 3333;
 app.listen(PORT, async () => {
   await initDB();
   const url = `http://localhost:${PORT}`;
-  console.log(`Servidor rodando em ${url}`);
-
-  if (!process.env.RENDER) {
-    exec(`start ${url}`);
-  }
-});
+  console
