@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 
 interface SongResult {
   found: boolean;
@@ -16,8 +16,12 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const [autoMode, setAutoMode] = useState(false);
   const [status, setStatus] = useState("Toque no botão e aproxime do som");
   const [result, setResult] = useState<SongResult | null>(null);
+
+  const currentSongKey = useRef<string>("");
+  const intervalRef = useRef<number | null>(null);
 
   const fetchLyricsAndTranslation = async (artist: string, title: string) => {
     setLoadingLyrics(true);
@@ -47,14 +51,15 @@ export default function App() {
     }
   };
 
-  const identifyMusic = async () => {
+  const identifyMusic = async (isAuto = false) => {
     try {
-      setResult(null);
-      setLoadingLyrics(false);
+      if (!isAuto) {
+        setResult(null);
+        setLoadingLyrics(false);
+      }
       setRecording(true);
-      setStatus("Ouvindo o ambiente (4 segundos)...");
+      setStatus(isAuto ? "Monitorando próxima música..." : "Ouvindo o ambiente (4 segundos)...");
 
-      // Desativa filtros de voz para o celular não abafar a música
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
@@ -63,7 +68,6 @@ export default function App() {
         },
       });
 
-      // Usa o formato de áudio suportado pelo navegador (Android/iOS/Desktop)
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/mp4")
@@ -84,7 +88,7 @@ export default function App() {
         stream.getTracks().forEach((track) => track.stop());
         setRecording(false);
         setLoading(true);
-        setStatus("Identificando música...");
+        if (!isAuto) setStatus("Identificando música...");
 
         try {
           const finalType = mediaRecorder.mimeType || "audio/webm";
@@ -102,19 +106,29 @@ export default function App() {
           const data: SongResult = await response.json();
 
           if (data.found && data.title && data.artist) {
-            // Já mostra a música na tela imediatamente
-            setResult(data);
-            setStatus("Música encontrada!");
-            setLoading(false);
+            const newSongKey = `${data.artist}-${data.title}`.toLowerCase();
 
-            // Busca letra e tradução em segundo plano
-            fetchLyricsAndTranslation(data.artist, data.title);
+            // Só atualiza e traduz se for uma música diferente da atual
+            if (!isAuto || newSongKey !== currentSongKey.current) {
+              currentSongKey.current = newSongKey;
+              setResult(data);
+              setStatus("Música encontrada!");
+              setLoading(false);
+              fetchLyricsAndTranslation(data.artist, data.title);
+            } else {
+              setStatus(`Tocando agora: ${data.title}`);
+              setLoading(false);
+            }
           } else {
-            setStatus("Não foi possível identificar. Tente chegar mais perto do som.");
+            if (!isAuto) {
+              setStatus("Não foi possível identificar. Tente chegar mais perto do som.");
+            } else {
+              setStatus("Aguardando próxima música...");
+            }
             setLoading(false);
           }
         } catch {
-          setStatus("Erro ao conectar com o servidor.");
+          if (!isAuto) setStatus("Erro ao conectar com o servidor.");
           setLoading(false);
         }
       };
@@ -123,9 +137,29 @@ export default function App() {
       setTimeout(() => mediaRecorder.stop(), 4000);
     } catch {
       setRecording(false);
+      setAutoMode(false);
       setStatus("Permita o acesso ao microfone no navegador.");
     }
   };
+
+  // Liga/desliga o ciclo automático a cada 15 segundos
+  useEffect(() => {
+    if (autoMode) {
+      identifyMusic(true);
+      intervalRef.current = window.setInterval(() => {
+        identifyMusic(true);
+      }, 15000);
+    } else if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+      }
+    };
+  }, [autoMode]);
 
   return (
     <main className="container">
@@ -136,11 +170,24 @@ export default function App() {
 
       <button
         className={`mic-btn ${recording ? "listening" : ""}`}
-        onClick={identifyMusic}
-        disabled={recording || loading}
+        onClick={() => identifyMusic(false)}
+        disabled={recording || loading || autoMode}
       >
         <span style={{ fontSize: "2rem" }}>{recording ? "🎙️" : "🎵"}</span>
         <span>{recording ? "Ouvindo..." : loading ? "Buscando..." : "Identificar"}</span>
+      </button>
+
+      <button
+        className="btn-link"
+        style={{
+          maxWidth: "240px",
+          backgroundColor: autoMode ? "#ef4444" : "#334155",
+          border: "none",
+          cursor: "pointer",
+        }}
+        onClick={() => setAutoMode((prev) => !prev)}
+      >
+        {autoMode ? "Parar Modo Contínuo" : "Ativar Modo Contínuo"}
       </button>
 
       <p className="status">{status}</p>
