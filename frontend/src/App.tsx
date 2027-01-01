@@ -12,25 +12,87 @@ interface SongResult {
   translation?: string | null;
 }
 
+const STORAGE_KEY = "identificador_musica_salvas";
+
+function getSongKey(artist?: string, title?: string) {
+  return `${artist || ""}-${title || ""}`.toLowerCase().trim();
+}
+
 export default function App() {
   const [recording, setRecording] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [autoMode, setAutoMode] = useState(false);
   const [autoTranslate, setAutoTranslate] = useState(true);
+  const [showSaved, setShowSaved] = useState(false);
   const [status, setStatus] = useState("Toque no botão e aproxime do som");
   const [result, setResult] = useState<SongResult | null>(null);
+  const [savedSongs, setSavedSongs] = useState<Record<string, SongResult>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const currentSongKey = useRef<string>("");
   const intervalRef = useRef<number | null>(null);
   const autoTranslateRef = useRef<boolean>(autoTranslate);
 
-  // Mantém o valor atualizado dentro do setInterval do Modo Contínuo
   useEffect(() => {
     autoTranslateRef.current = autoTranslate;
   }, [autoTranslate]);
 
-  const fetchLyricsAndTranslation = async (artist: string, title: string) => {
+  // Persiste no celular sempre que savedSongs mudar
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedSongs));
+    } catch {
+      console.error("Não foi possível salvar no armazenamento local.");
+    }
+  }, [savedSongs]);
+
+  const saveSong = (song: SongResult) => {
+    const key = getSongKey(song.artist, song.title);
+    if (!key) return;
+    setSavedSongs((prev) => ({
+      ...prev,
+      [key]: { ...song, found: true },
+    }));
+  };
+
+  const removeSavedSong = (key: string) => {
+    setSavedSongs((prev) => {
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+  };
+
+  const fetchLyricsAndTranslation = async (song: SongResult) => {
+    const artist = song.artist || "";
+    const title = song.title || "";
+    const key = getSongKey(artist, title);
+
+    // 1. Se já estiver salva no celular com tradução, carrega na hora!
+    const cached = savedSongs[key];
+    if (cached && (cached.lyrics || cached.translation)) {
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              lyrics: cached.lyrics ?? null,
+              translatedTitle: cached.translatedTitle ?? null,
+              translation: cached.translation ?? null,
+            }
+          : prev
+      );
+      setStatus("Letra carregada da memória do celular!");
+      return;
+    }
+
+    // 2. Caso contrário, busca no back-end
     setLoadingLyrics(true);
     try {
       const response = await fetch("/lyrics-and-translate", {
@@ -41,16 +103,20 @@ export default function App() {
 
       const data = await response.json();
 
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              lyrics: data.lyrics ?? null,
-              translatedTitle: data.translatedTitle ?? null,
-              translation: data.translation ?? null,
-            }
-          : prev
-      );
+      const updated: SongResult = {
+        ...song,
+        found: true,
+        lyrics: data.lyrics ?? null,
+        translatedTitle: data.translatedTitle ?? null,
+        translation: data.translation ?? null,
+      };
+
+      setResult(updated);
+
+      // Já salva automaticamente se conseguiu a tradução para não traduzir de novo
+      if (data.translation) {
+        saveSong(updated);
+      }
     } catch {
       console.error("Erro ao buscar letra e tradução.");
     } finally {
@@ -60,6 +126,7 @@ export default function App() {
 
   const identifyMusic = async (isAuto = false) => {
     try {
+      setShowSaved(false);
       if (!isAuto) {
         setResult(null);
         setLoadingLyrics(false);
@@ -115,18 +182,16 @@ export default function App() {
           const data: SongResult = await response.json();
 
           if (data.found && data.title && data.artist) {
-            const newSongKey = `${data.artist}-${data.title}`.toLowerCase();
+            const newSongKey = getSongKey(data.artist, data.title);
 
-            // Só atualiza se for uma música diferente da atual
             if (!isAuto || newSongKey !== currentSongKey.current) {
               currentSongKey.current = newSongKey;
               setResult(data);
               setStatus("Música encontrada!");
               setLoading(false);
 
-              // Só busca letra e tradução se o botão estiver ligado
               if (autoTranslateRef.current) {
-                fetchLyricsAndTranslation(data.artist, data.title);
+                fetchLyricsAndTranslation(data);
               }
             } else {
               setStatus(`Tocando agora: ${data.title}`);
@@ -155,7 +220,6 @@ export default function App() {
     }
   };
 
-  // Liga/desliga o ciclo automático a cada 15 segundos
   useEffect(() => {
     if (autoMode) {
       identifyMusic(true);
@@ -174,6 +238,10 @@ export default function App() {
     };
   }, [autoMode]);
 
+  const currentKey = result ? getSongKey(result.artist, result.title) : "";
+  const isCurrentSaved = Boolean(currentKey && savedSongs[currentKey]);
+  const savedList = Object.entries(savedSongs);
+
   return (
     <main className="container">
       <header>
@@ -190,7 +258,15 @@ export default function App() {
         <span>{recording ? "Ouvindo..." : loading ? "Buscando..." : "Identificar"}</span>
       </button>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", width: "100%", maxWidth: "260px" }}>
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.5rem",
+          width: "100%",
+          maxWidth: "260px",
+        }}
+      >
         <button
           className="btn-link"
           style={{
@@ -214,11 +290,83 @@ export default function App() {
         >
           {autoTranslate ? "Tradução: Ligada" : "Tradução: Desligada"}
         </button>
+
+        <button
+          className="btn-link"
+          style={{
+            backgroundColor: showSaved ? "#8b5cf6" : "#1e293b",
+            border: "1px solid rgba(148, 163, 184, 0.3)",
+            cursor: "pointer",
+          }}
+          onClick={() => setShowSaved((prev) => !prev)}
+        >
+          {showSaved
+            ? "Fechar Letras Salvas"
+            : `Letras Salvas (${savedList.length})`}
+        </button>
       </div>
 
       <p className="status">{status}</p>
 
-      {result?.found && (
+      {showSaved && (
+        <section className="result-card" style={{ textAlign: "left" }}>
+          <h3 style={{ marginBottom: "0.5rem", color: "#3b82f6" }}>
+            Salvas no Celular
+          </h3>
+          {savedList.length === 0 ? (
+            <p className="song-artist">Nenhuma letra salva ainda.</p>
+          ) : (
+            <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+              {savedList.map(([key, song]) => (
+                <div
+                  key={key}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                    background: "rgba(15, 23, 42, 0.85)",
+                    padding: "0.75rem",
+                    borderRadius: "0.6rem",
+                  }}
+                >
+                  <div
+                    style={{ cursor: "pointer", flex: 1 }}
+                    onClick={() => {
+                      setResult(song);
+                      setShowSaved(false);
+                      setStatus("Letra aberta das salvas!");
+                    }}
+                  >
+                    <p style={{ fontWeight: 700, fontSize: "0.95rem" }}>
+                      {song.translatedTitle || song.title}
+                    </p>
+                    <p className="song-artist" style={{ fontSize: "0.8rem" }}>
+                      {song.title} — {song.artist}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => removeSavedSong(key)}
+                    style={{
+                      background: "#ef4444",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "0.4rem",
+                      padding: "0.4rem 0.6rem",
+                      cursor: "pointer",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    Excluir
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {!showSaved && result?.found && (
         <section className="result-card">
           {result.cover && (
             <img src={result.cover} alt={`Capa de ${result.title}`} className="cover" />
@@ -258,6 +406,22 @@ export default function App() {
           )}
 
           <div className="actions">
+            {(result.lyrics || result.translation) && (
+              <button
+                className="btn-link"
+                style={{
+                  backgroundColor: isCurrentSaved ? "#6366f1" : "#0ea5e9",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+                onClick={() =>
+                  isCurrentSaved ? removeSavedSong(currentKey) : saveSong(result)
+                }
+              >
+                {isCurrentSaved ? "Salva no Celular (Remover)" : "Salvar Letra no Celular"}
+              </button>
+            )}
+
             <a
               className="btn-link"
               href={`https://www.google.com/search?q=${encodeURIComponent(
