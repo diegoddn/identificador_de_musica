@@ -15,14 +15,44 @@ interface SongResult {
 export default function App() {
   const [recording, setRecording] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [status, setStatus] = useState("Toque no botão e aproxime do som");
   const [result, setResult] = useState<SongResult | null>(null);
+
+  const fetchLyricsAndTranslation = async (artist: string, title: string) => {
+    setLoadingLyrics(true);
+    try {
+      const response = await fetch("/lyrics-and-translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artist, title }),
+      });
+
+      const data = await response.json();
+
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              lyrics: data.lyrics ?? null,
+              translatedTitle: data.translatedTitle ?? null,
+              translation: data.translation ?? null,
+            }
+          : prev
+      );
+    } catch {
+      console.error("Erro ao buscar letra e tradução.");
+    } finally {
+      setLoadingLyrics(false);
+    }
+  };
 
   const identifyMusic = async () => {
     try {
       setResult(null);
+      setLoadingLyrics(false);
       setRecording(true);
-      setStatus("Ouvindo o ambiente (6 segundos)...");
+      setStatus("Ouvindo o ambiente (4 segundos)...");
 
       // Desativa filtros de voz para o celular não abafar a música
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -54,7 +84,7 @@ export default function App() {
         stream.getTracks().forEach((track) => track.stop());
         setRecording(false);
         setLoading(true);
-        setStatus("Identificando música e buscando tradução...");
+        setStatus("Identificando música...");
 
         try {
           const finalType = mediaRecorder.mimeType || "audio/webm";
@@ -71,21 +101,26 @@ export default function App() {
 
           const data: SongResult = await response.json();
 
-          if (data.found && data.title) {
+          if (data.found && data.title && data.artist) {
+            // Já mostra a música na tela imediatamente
             setResult(data);
             setStatus("Música encontrada!");
+            setLoading(false);
+
+            // Busca letra e tradução em segundo plano
+            fetchLyricsAndTranslation(data.artist, data.title);
           } else {
             setStatus("Não foi possível identificar. Tente chegar mais perto do som.");
+            setLoading(false);
           }
         } catch {
           setStatus("Erro ao conectar com o servidor.");
-        } finally {
           setLoading(false);
         }
       };
 
       mediaRecorder.start();
-      setTimeout(() => mediaRecorder.stop(), 6000);
+      setTimeout(() => mediaRecorder.stop(), 4000);
     } catch {
       setRecording(false);
       setStatus("Permita o acesso ao microfone no navegador.");
@@ -118,31 +153,35 @@ export default function App() {
           <h2 className="song-title">{result.title}</h2>
           <p className="song-artist">{result.artist}</p>
 
-          {(result.lyrics || result.translation) && (
-            <div className="lyrics-grid">
-              {result.lyrics && (
-                <div className="lyrics-box">
-                  <h3>Original</h3>
-                  <pre>{result.lyrics}</pre>
-                </div>
-              )}
-
-              <div className="lyrics-box">
-                <h3>Tradução (IA)</h3>
-                {(result.translatedTitle || result.artist) && (
-                  <div className="translated-header">
-                    <p className="translated-title">
-                      {result.translatedTitle || result.title}
-                    </p>
-                    <p className="translated-artist">{result.artist}</p>
+          {loadingLyrics ? (
+            <p className="status">Buscando letra e traduzindo com IA...</p>
+          ) : (
+            (result.lyrics || result.translation) && (
+              <div className="lyrics-grid">
+                {result.lyrics && (
+                  <div className="lyrics-box">
+                    <h3>Original</h3>
+                    <pre>{result.lyrics}</pre>
                   </div>
                 )}
-                <pre>
-                  {result.translation ||
-                    "Não foi possível gerar a tradução agora. A API de IA pode estar temporariamente indisponível."}
-                </pre>
+
+                <div className="lyrics-box">
+                  <h3>Tradução (IA)</h3>
+                  {(result.translatedTitle || result.artist) && (
+                    <div className="translated-header">
+                      <p className="translated-title">
+                        {result.translatedTitle || result.title}
+                      </p>
+                      <p className="translated-artist">{result.artist}</p>
+                    </div>
+                  )}
+                  <pre>
+                    {result.translation ||
+                      "Não foi possível gerar a tradução agora. A API de IA pode estar temporariamente indisponível."}
+                  </pre>
+                </div>
               </div>
-            </div>
+            )
           )}
 
           <div className="actions">
