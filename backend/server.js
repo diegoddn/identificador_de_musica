@@ -7,8 +7,43 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import { exec } from "child_process";
+import pg from "pg";
 
 dotenv.config();
+
+const { Pool } = pg;
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
+});
+
+// Garante que a tabela exista mesmo em um banco novo
+async function initDB() {
+  if (!process.env.DATABASE_URL) {
+    console.log("Aviso: DATABASE_URL não configurada. Rodando sem banco de dados.");
+    return;
+  }
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS songs (
+        id SERIAL PRIMARY KEY,
+        artist TEXT NOT NULL,
+        title TEXT NOT NULL,
+        translated_title TEXT,
+        lyrics TEXT,
+        translation TEXT,
+        cover_url TEXT,
+        spotify_url TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS songs_artist_title_idx
+      ON songs (LOWER(artist), LOWER(title));
+    `);
+    console.log("Banco de dados PostgreSQL conectado e pronto!");
+  } catch (err) {
+    console.error("Erro ao inicializar banco de dados:", err.message);
+  }
+}
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -19,7 +54,7 @@ const __dirname = path.dirname(__filename);
 app.use(cors());
 app.use(express.json());
 
-// 1. Rota rápida: apenas identifica a música na AudD e retorna imediatamente
+// 1. Rota rápida: identifica a música na AudD e retorna imediatamente
 app.post("/identify", upload.single("audio"), async (req, res) => {
   try {
     if (!req.file) {
@@ -59,19 +94,44 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
   }
 });
 
-// 2. Rota em segundo plano: busca a letra e traduz título + letra com o Gemini
+// 2. Rota de letra e tradução com cache no PostgreSQL
 app.post("/lyrics-and-translate", async (req, res) => {
-  const { artist, title } = req.body;
+  const { artist, title, cover, spotifyUrl } = req.body;
 
   if (!artist || !title) {
     return res.status(400).json({ error: "Artista e título são obrigatórios." });
+  }
+
+  // A. Primeiro consulta o banco de dados
+  if (process.env.DATABASE_URL) {
+    try {
+      const cached = await pool.query(
+        `SELECT lyrics, translated_title, translation
+         FROM songs
+         WHERE LOWER(artist) = LOWER($1) AND LOWER(title) = LOWER($2)
+         LIMIT 1`,
+        [artist, title]
+      );
+
+      if (cached.rows.length > 0) {
+        console.log(`Letra carregada do banco: ${artist} - ${title}`);
+        return res.json({
+          lyrics: cached.rows[0].lyrics,
+          translatedTitle: cached.rows[0].translated_title,
+          translation: cached.rows[0].translation,
+          fromDatabase: true,
+        });
+      }
+    } catch (err) {
+      console.error("Erro ao consultar banco:", err.message);
+    }
   }
 
   let lyrics = null;
   let translation = null;
   let translatedTitle = null;
 
-  // Busca a letra original (Lyrics.ovh - gratuita e sem chave)
+  // B. Se não está no banco, busca na Lyrics.ovh
   try {
     const lyricsRes = await axios.get(
       `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
@@ -81,7 +141,7 @@ app.post("/lyrics-and-translate", async (req, res) => {
     console.log("Letra não encontrada na Lyrics.ovh:", err.message);
   }
 
-  // Se encontrou a letra e existir GEMINI_API_KEY no .env, traduz título e letra
+  // C. Se encontrou a letra e tem GEMINI_API_KEY, traduz com a IA
   if (lyrics && process.env.GEMINI_API_KEY) {
     const prompt = `Você é um tradutor musical. Receba o título e a letra abaixo:
 Título: ${title}
@@ -127,24 +187,75 @@ ${lyrics}`;
     }
   }
 
-  return res.json({ lyrics, translatedTitle, translation });
+  // D. Salva no banco para nunca mais precisar traduzir essa música
+  if (process.env.DATABASE_URL && (lyrics || translation)) {
+    try {
+      await pool.query(
+        `INSERT INTO songs (artist, title, translated_title, lyrics, translation, cover_url, spotify_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (LOWER(artist), LOWER(title)) DO UPDATE
+         SET translated_title = COALESCE(EXCLUDED.translated_title, songs.translated_title),
+             lyrics = COALESCE(EXCLUDED.lyrics, songs.lyrics),
+             translation = COALESCE(EXCLUDED.translation, songs.translation)`,
+        [artist, title, translatedTitle, lyrics, translation, cover || null, spotifyUrl || null]
+      );
+      console.log(`Música salva no banco: ${artist} - ${title}`);
+    } catch (err) {
+      console.error("Erro ao salvar no banco:", err.message);
+    }
+  }
+
+  return res.json({
+    lyrics,
+    translatedTitle,
+    translation,
+    fromDatabase: false,
+  });
+});
+
+// 3. Lista todas as músicas salvas no banco
+app.get("/songs", async (req, res) => {
+  if (!process.env.DATABASE_URL) return res.json([]);
+  try {
+    const result = await pool.query(
+      `SELECT id, artist, title, translated_title AS "translatedTitle",
+              lyrics, translation, cover_url AS cover, spotify_url AS "spotifyUrl"
+       FROM songs
+       ORDER BY created_at DESC`
+    );
+    return res.json(result.rows);
+  } catch (err) {
+    console.error("Erro ao listar músicas:", err.message);
+    return res.status(500).json({ error: "Erro ao listar músicas." });
+  }
+});
+
+// 4. Remove uma música salva do banco
+app.delete("/songs/:id", async (req, res) => {
+  if (!process.env.DATABASE_URL) return res.status(400).json({ error: "Banco não configurado." });
+  try {
+    await pool.query("DELETE FROM songs WHERE id = $1", [req.params.id]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error("Erro ao excluir música:", err.message);
+    return res.status(500).json({ error: "Erro ao excluir música." });
+  }
 });
 
 // Serve os arquivos estáticos do front-end (gerados pelo Vite)
 const frontendDist = path.join(__dirname, "../frontend/dist");
 app.use(express.static(frontendDist));
 
-// Qualquer outra rota devolve o index.html do React
 app.get("*", (req, res) => {
   res.sendFile(path.join(frontendDist, "index.html"));
 });
 
 const PORT = process.env.PORT || 3333;
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
+  await initDB();
   const url = `http://localhost:${PORT}`;
   console.log(`Servidor rodando em ${url}`);
 
-  // Abre o navegador automaticamente apenas localmente
   if (!process.env.RENDER) {
     exec(`start ${url}`);
   }
