@@ -114,7 +114,7 @@ cd identificador_de_musica
      node backend/server.js
   ```
 
-👨‍💻 ## Autor
+## 👨‍💻 Autor
 ### Desenvolvido por Ronney Diego
 
 🔗 [GitHub](https://github.com/diegoddn)
