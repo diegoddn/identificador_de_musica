@@ -102,17 +102,16 @@ cd identificador_de_musica
      GEMINI_API_KEY=sua_chave_do_gemini
      DATABASE_URL=postgresql://usuario:senha@ep-seu-host.neon.tech/neondb?sslmode=require
    ```
-   ```
 3. Instale as dependências e gere o build do front-end
   ```bash
-  npm install --prefix backend
-  npm install --prefix frontend
-  npm run build --prefix frontend
+     npm install --prefix backend
+     npm install --prefix frontend
+     npm run build --prefix frontend
   ```
   
 4. Inicie o servidor
   ```bash
-  node backend/server.js
+     node backend/server.js
   ```
 
 👨‍💻 ## Autor
