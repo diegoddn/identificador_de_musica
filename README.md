@@ -87,7 +87,7 @@ identificador_de_musica/
 └── README.md
 ```
 
-⚙️ Como Rodar Localmente
+## ⚙️ Como Rodar Localmente
 
 1. Clone o repositório
 ```bash
