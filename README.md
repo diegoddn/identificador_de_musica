@@ -95,7 +95,7 @@ git clone [https://github.com/diegoddn/identificador_de_musica.git](https://gith
 cd identificador_de_musica
 ```
 2. Configure as variáveis de ambiente
-Crie um arquivo .env dentro da pasta backend/:
+   - Crie um arquivo .env dentro da pasta backend/:
    ```
      PORT=3333
      AUDD_API_KEY=sua_chave_da_audd
