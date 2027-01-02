@@ -96,11 +96,13 @@ cd identificador_de_musica
 ```
 2. Configure as variáveis de ambiente
 Crie um arquivo .env dentro da pasta backend/:
-  PORT=3333
-  AUDD_API_KEY=sua_chave_da_audd
-  GEMINI_API_KEY=sua_chave_do_gemini
-  DATABASE_URL=postgresql://usuario:senha@ep-seu-host.neon.tech/neondb?sslmode=require
-
+   ```
+     PORT=3333
+     AUDD_API_KEY=sua_chave_da_audd
+     GEMINI_API_KEY=sua_chave_do_gemini
+     DATABASE_URL=postgresql://usuario:senha@ep-seu-host.neon.tech/neondb?sslmode=require
+   ```
+   ```
 3. Instale as dependências e gere o build do front-end
   ```bash
   npm install --prefix backend
