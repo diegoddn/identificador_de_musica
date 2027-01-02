@@ -54,7 +54,7 @@ const __dirname = path.dirname(__filename);
 app.use(cors());
 app.use(express.json());
 
-// 1. Rota rápida: identifica a música na AudD e retorna imediatamente
+// 1. Rota rápida: identifica a música na AudD com fallback de capa (Spotify -> Apple Music -> iTunes)
 app.post("/identify", upload.single("audio"), async (req, res) => {
   try {
     if (!req.file) {
@@ -79,13 +79,43 @@ app.post("/identify", upload.single("audio"), async (req, res) => {
       return res.json({ found: false, message: "Música não encontrada." });
     }
 
+    // 1. Tenta capa do Spotify
+    let cover = match.spotify?.album?.images?.[0]?.url || null;
+
+    // 2. Se não vier do Spotify, tenta do Apple Music
+    if (!cover && match.apple_music?.artwork?.url) {
+      cover = match.apple_music.artwork.url
+        .replace("{w}", "600")
+        .replace("{h}", "600");
+    }
+
+    // 3. Plano C: busca gratuita na API do iTunes caso a AudD não mande nenhuma capa
+    if (!cover && match.artist && match.title) {
+      try {
+        const itunesRes = await axios.get("https://itunes.apple.com/search", {
+          params: {
+            term: `${match.artist} ${match.title}`,
+            entity: "song",
+            limit: 1,
+          },
+          timeout: 3000,
+        });
+        const artwork = itunesRes.data?.results?.[0]?.artworkUrl100;
+        if (artwork) {
+          cover = artwork.replace("100x100bb", "600x600bb");
+        }
+      } catch (err) {
+        console.log("Não foi possível buscar capa no iTunes:", err.message);
+      }
+    }
+
     return res.json({
       found: true,
       title: match.title,
       artist: match.artist,
       album: match.album,
       releaseDate: match.release_date,
-      cover: match.spotify?.album?.images?.[0]?.url || null,
+      cover,
       spotifyUrl: match.spotify?.external_urls?.spotify || null,
     });
   } catch (error) {
@@ -219,7 +249,8 @@ ${lyrics}`;
          ON CONFLICT (LOWER(artist), LOWER(title)) DO UPDATE
          SET translated_title = COALESCE(EXCLUDED.translated_title, songs.translated_title),
              lyrics = COALESCE(EXCLUDED.lyrics, songs.lyrics),
-             translation = COALESCE(EXCLUDED.translation, songs.translation)`,
+             translation = COALESCE(EXCLUDED.translation, songs.translation),
+             cover_url = COALESCE(EXCLUDED.cover_url, songs.cover_url)`,
         [artist, title, translatedTitle, lyrics, translation, cover || null, spotifyUrl || null]
       );
       console.log(`Música salva no banco: ${artist} - ${title}`);
